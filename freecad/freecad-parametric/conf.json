@@ -1,0 +1,13 @@
+{
+    "document": "parametric.FCStd",
+    "body": "Boomerang",
+    "varset": "Vars",
+    "output_dir": "output",
+    "formats": ["stl"],
+    "parameters": {
+        "elbow_angle": {"min": 60, "max": 80, "step": 10},
+        "arm_width": [23, 27],
+	"elbow_inner_radius": "= elbow_outer_radius - 30 mm",
+	"elbow_outer_radius": [40, 50, 60]
+    }
+}
