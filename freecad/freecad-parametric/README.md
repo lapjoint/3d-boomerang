@@ -28,8 +28,8 @@ configuration file, which defaults to `conf.json` in the current directory
 (`-c other.json` selects another one).
 
 `-s NAME=VALUES` sets a parameter to a single value (`4`), a list
-(`23,27,30`) or a range `MIN:MAX[:STEP]`. As with Python's `range`, MAX is
-not included.
+(`23,27,30`) or a range `MIN:MAX[:STEP]`. MAX is included
+(if the steps land on it), so `60:90:10` gives 60, 70, 80, 90.
 
 ### Parameters derived from others
 

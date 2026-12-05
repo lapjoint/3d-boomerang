@@ -92,7 +92,7 @@ Parameters
 combination (the cross product) of the values is computed. A value can be
   * a list of values:              [23, 27, 30]
   * a range:                       {"min": 60, "max": 90, "step": 5}
-                                   (max is exclusive, as in Python's range;
+                                   (max is inclusive if reached by the steps;
                                    floats are allowed)
   * a single value:                4  or  "4 mm"
   * an expression:                 "= elbow_outer_radius - 30 mm"
@@ -131,16 +131,21 @@ Name template fields
 # ---------------------------------------------------------------------------
 
 def frange(low, high, step):
-    """Like range(), but also for floats. ``high`` is exclusive."""
+    """Like range(), but also for floats, and ``high`` is inclusive.
+
+    A small tolerance makes float ranges such as 0..1 step 0.1 include 1.0
+    despite rounding errors.
+    """
     if step == 0:
         raise ValueError("step must not be 0")
     if all(isinstance(v, int) for v in (low, high, step)):
-        return list(range(low, high, step))
+        return list(range(low, high + (1 if step > 0 else -1), step))
+    eps = abs(step) * 1e-9
     values = []
     i = 0
     while True:
         value = round(low + i * step, 10)
-        if (step > 0 and value >= high) or (step < 0 and value <= high):
+        if (step > 0 and value > high + eps) or (step < 0 and value < high - eps):
             return values
         values.append(value)
         i += 1
@@ -397,7 +402,7 @@ def make_parser():
     params.add_argument("-s", "--set", action="append", type=parse_assignment,
                         metavar="NAME=VALUES",
                         help="set or override a parameter: a value (4), a list "
-                             "(23,27,30), a range MIN:MAX[:STEP] (max exclusive) or a "
+                             "(23,27,30), a range MIN:MAX[:STEP] (max inclusive) or a "
                              "FreeCAD expression after a second '=' "
                              "(NAME==other_param-30mm). Can be given several times.")
 
