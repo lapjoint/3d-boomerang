@@ -38,15 +38,16 @@ with `=`:
 
 ```json
 "parameters": {
-    "elbow_outer_radius": [40, 50, 60],
-    "elbow_inner_radius": "= elbow_outer_radius - 30 mm"
+    "elbow_inner_radius": "= elbow_outer_radius - 30 mm",
+    "elbow_outer_radius": { "min": 40, "max": 80, "step": 20 }
 }
 ```
 
 FreeCAD computes the value, so its full expression syntax is available
 (units, `min`, `max`, `sqrt`, ..., references to any property in the
 document). Derived parameters don't add combinations: the example gives three
-variants. `{params}` in file names lists only the varied parameters; use
+variants (outer radius 40, 60 and 80 mm, inner radius 10, 30 and 50 mm).
+`{params}` in file names lists only the varied parameters; use
 `{elbow_inner_radius}` in `name_template` for the computed value. The
 progress output and the montage labels show it as well.
 
@@ -67,11 +68,17 @@ value from the configuration replaces it. `show` lists such expressions, and
     "output_dir": "output",
     "formats": ["stl"],
     "parameters": {
-        "elbow_angle": {"min": 60, "max": 90, "step": 5},
-        "arm_width": [23, 27, 30]
+        "elbow_angle": { "min": 60, "max": 80, "step": 10 },
+        "arm_width": [23, 30],
+        "elbow_inner_radius": "= elbow_outer_radius - 30 mm",
+        "elbow_outer_radius": { "min": 40, "max": 80, "step": 20 }
     }
 }
 ```
+
+This gives 3 × 2 × 3 = 18 variants: `elbow_angle` 60, 70 and 80,
+`arm_width` 23 and 30, `elbow_outer_radius` 40, 60 and 80, with
+`elbow_inner_radius` following the outer radius.
 
 Run `./parametric.py config-help` for every option: FreeCAD path, name
 template, mesh tolerance, rendering view, size and margin, and so on.
@@ -85,6 +92,11 @@ navigation cube is hidden.
 parameters that vary, and the fixed ones in the title. The values of the last
 varying parameter form the columns. `--tile-width` sets the size of each
 render in it.
+
+The montage for the configuration above
+(`./parametric.py variants --montage`):
+
+![Montage of the 18 boomerang variants](docs/montage-example.png)
 
 By default every render is zoomed to fill its image. With `--same-scale`
 (`"same_scale": true`) all variants of a run are drawn at one scale, chosen
