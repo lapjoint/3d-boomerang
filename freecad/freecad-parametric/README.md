@@ -127,3 +127,22 @@ crop sizes, tracebacks on errors); `-vv` also shows FreeCAD's own output
 (as does `PARAMETRIC_VERBOSE=1`). `-q` shows only failed variants and
 errors, `-qq` only errors. The switches go after the command:
 `./parametric.py variants -v`.
+
+## Code layout
+
+`parametric.py` is only the entry point; the code is in `paramlib/`:
+
+| Module         | Runs in  | Contents                                               |
+|----------------|----------|--------------------------------------------------------|
+| `cli.py`       | Python   | argument parser, `main()`, launching FreeCAD, `--purge` |
+| `settings.py`  | Python   | defaults, `config-help` text, config file and overrides |
+| `params.py`    | both     | parameter specs, ranges, combinations, file names       |
+| `logs.py`      | both     | message formatting and verbosity levels                 |
+| `protocol.py`  | both     | environment variables and pipe protocol to the worker   |
+| `worker.py`    | FreeCAD  | the `show`, `variants` and `render` jobs                 |
+| `document.py`  | FreeCAD  | finding objects, VarSet/Spreadsheet values, export      |
+| `rendering.py` | FreeCAD  | camera setup, rendering, cropping, common scale         |
+| `montage.py`   | FreeCAD  | the overview image                                      |
+
+FreeCAD runs `parametric.py` itself as the worker script (with the job in
+`PARAMETRIC_JOB`), so the package has to stay next to it.
