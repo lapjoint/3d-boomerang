@@ -16,13 +16,17 @@ Run ``./parametric.py --help`` or ``./parametric.py config-help`` for usage.
 import argparse
 import itertools
 import json
+import logging
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 JOB_ENV = "PARAMETRIC_JOB"
+
+log = logging.getLogger("parametric")
 
 DEFAULT_SETTINGS = {
     "freecad": "~/AppImages/freecad.appimage",
@@ -129,6 +133,39 @@ Name template fields
   {<name>}  the value of an individual parameter, e.g. {elbow_angle}
             (for a derived parameter, the value FreeCAD computed)
 """
+
+
+# ---------------------------------------------------------------------------
+# Logging (shared by the front end and the worker)
+# ---------------------------------------------------------------------------
+
+class MessageFormatter(logging.Formatter):
+    """INFO messages as they are, the other levels with a prefix on every
+    line ("debug: ...", "warning: ...", "error: ...")."""
+
+    def format(self, record):
+        text = super().format(record)
+        if record.levelno == logging.INFO:
+            return text
+        prefix = record.levelname.lower() + ": "
+        return "\n".join(prefix + line for line in text.splitlines())
+
+
+def log_level(verbosity):
+    """-v/-q count to a level: 0 is INFO, 1 DEBUG, -1 WARNING, -2 ERROR."""
+    return max(logging.DEBUG, min(logging.ERROR, logging.INFO - 10 * verbosity))
+
+
+def setup_logging(stream, verbosity):
+    """Send our log messages to ``stream``, independent of the root logger
+    (which FreeCAD or an add-on may have configured)."""
+    for handler in list(log.handlers):
+        log.removeHandler(handler)
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(MessageFormatter())
+    log.addHandler(handler)
+    log.setLevel(log_level(verbosity))
+    log.propagate = False
 
 
 # ---------------------------------------------------------------------------
@@ -354,10 +391,10 @@ def freecad_command(settings, gui):
              "or use --freecadcmd")
 
 
-def run_in_freecad(settings, command, gui=False):
+def run_in_freecad(settings, command, verbosity, gui=False):
     if not os.path.exists(settings["document"]):
         sys.exit(f"error: document {settings['document']!r} not found")
-    job = dict(settings, command=command)
+    job = dict(settings, command=command, verbosity=verbosity)
     cmd = freecad_command(settings, gui) + [os.path.abspath(__file__)]
     if gui:
         if not os.environ.get("PARAMETRIC_USE_DISPLAY"):
@@ -368,7 +405,8 @@ def run_in_freecad(settings, command, gui=False):
     # stdout/stderr can neither interleave with nor hide our messages.
     read_fd, write_fd = os.pipe()
     env = dict(os.environ, **{JOB_ENV: json.dumps(job), FD_ENV: str(write_fd)})
-    quiet = not os.environ.get("PARAMETRIC_VERBOSE")
+    quiet = verbosity < 2
+    log.debug("running %s", " ".join(cmd))
     proc = subprocess.Popen(cmd, env=env, pass_fds=(write_fd,),
                             stdout=subprocess.DEVNULL if quiet else None,
                             stderr=subprocess.DEVNULL if quiet else None)
@@ -383,7 +421,8 @@ def run_in_freecad(settings, command, gui=False):
     proc.wait()
     if status is None:
         sys.exit(f"error: FreeCAD exited (code {proc.returncode}) without finishing "
-                 "the job; rerun with PARAMETRIC_VERBOSE=1 to see its output")
+                 "the job; rerun with -vv to see its output")
+    log.debug("FreeCAD finished with status %d", status)
     return status
 
 
@@ -405,12 +444,13 @@ def purge_output_dir(settings, config_path):
     entries = os.listdir(out_dir)
     for entry in entries:
         path = os.path.join(out_dir, entry)
+        log.debug("deleting %s", path)
         if os.path.isdir(path) and not os.path.islink(path):
             shutil.rmtree(path)
         else:
             os.remove(path)
-    print(f"purged {len(entries)} entr{'y' if len(entries) == 1 else 'ies'} "
-          f"from {out_dir}", flush=True)
+    log.info("purged %d entr%s from %s", len(entries),
+             "y" if len(entries) == 1 else "ies", out_dir)
 
 
 FD_ENV = "PARAMETRIC_FD"
@@ -427,6 +467,13 @@ def make_parser():
                         help="configuration file (default: conf.json)")
 
     common = argparse.ArgumentParser(add_help=False)
+    g = common.add_argument_group("messages")
+    g.add_argument("-v", "--verbose", action="count", default=0,
+                   help="more messages: -v adds debug details, -vv also FreeCAD's "
+                        "own output")
+    g.add_argument("-q", "--quiet", action="count", default=0,
+                   help="fewer messages: -q shows only failures and errors, "
+                        "-qq only errors")
     g = common.add_argument_group("document and FreeCAD")
     g.add_argument("-d", "--document", help="FreeCAD document (.FCStd)")
     g.add_argument("--body", help="name or label of the object to export/render")
@@ -511,11 +558,17 @@ def main(argv=None):
         print(CONFIG_HELP, end="")
         return 0
 
+    verbosity = args.verbose - args.quiet
+    if os.environ.get("PARAMETRIC_VERBOSE"):  # older spelling of -vv
+        verbosity = max(verbosity, 2)
+    setup_logging(sys.stdout, verbosity)
     settings = build_settings(args)
+    log.debug("configuration: %s", os.path.abspath(args.config)
+              if os.path.exists(args.config) else "none")
 
     if args.command == "show":
         settings["template"] = args.template
-        return run_in_freecad(settings, "show")
+        return run_in_freecad(settings, "show", verbosity)
 
     if args.command == "render":
         # Sweeps from the config file don't apply to a single image; only
@@ -527,7 +580,7 @@ def main(argv=None):
         if multi:
             sys.exit(f"error: render takes single values only; {multi} have several "
                      "(use 'variants --render --no-export' for many images)")
-        return run_in_freecad(settings, "render", gui=True)
+        return run_in_freecad(settings, "render", verbosity, gui=True)
 
     # variants
     combos = list(enumerate_combinations(settings["parameters"]))
@@ -546,7 +599,7 @@ def main(argv=None):
         return 0
     if settings["purge"]:
         purge_output_dir(settings, args.config)
-    return run_in_freecad(settings, "variants", gui=settings["render"])
+    return run_in_freecad(settings, "variants", verbosity, gui=settings["render"])
 
 
 def output_name(settings, combo, index, body_label, derived=None):
@@ -565,13 +618,13 @@ def output_name(settings, combo, index, body_label, derived=None):
 # Worker (runs inside FreeCAD)
 # ---------------------------------------------------------------------------
 
+# The pipe to the front end; opened by worker(). Progress goes through
+# ``log``, the result of a command ("show") and the exit status through out().
 _messages = None
 
 
 def out(*args):
-    global _messages
-    if _messages is None:
-        _messages = os.fdopen(int(os.environ[FD_ENV]), "w")
+    """Write a result line, shown regardless of -q."""
     print(*args, file=_messages, flush=True)
 
 
@@ -621,6 +674,7 @@ def set_var(vars_obj, key, value):
     check_var(vars_obj, key)
     # An expression from the document would override the value on recompute.
     if key in expressions(vars_obj):
+        log.debug("removing the document's expression for %s", key)
         vars_obj.setExpression(key, None)
     setattr(vars_obj, key, value)
 
@@ -657,6 +711,7 @@ def get_var(vars_obj, key):
 
 def apply_derived(job, vars_obj):
     for key, expr in job["derived"].items():
+        log.debug("expression %s = %s", key, expr)
         set_expression(vars_obj, key, expr)
 
 
@@ -676,11 +731,14 @@ def derived_values(job, vars_obj):
 
 
 def recompute(doc, body):
+    start = time.perf_counter()
     doc.recompute()
     # Ensure Tip is set if it's a Body with an unset Tip.
     if hasattr(body, "Tip") and body.Tip is None and getattr(body, "Group", None):
+        log.debug("%s has no Tip; using %s", body.Label, body.Group[-1].Label)
         body.Tip = body.Group[-1]
         doc.recompute()
+    log.debug("recompute took %.2f s", time.perf_counter() - start)
 
 
 def body_shape(body):
@@ -697,11 +755,14 @@ def body_shape(body):
 
 
 def export(shape, filename, fmt, tolerance):
+    start = time.perf_counter()
     if fmt in MESH_FORMATS:
         import Mesh
         import MeshPart
         mesh = MeshPart.meshFromShape(Shape=shape, LinearDeflection=tolerance,
                                       AngularDeflection=0.5, Relative=False)
+        log.debug("mesh: %d facets, %d points (tolerance %g mm)",
+                  mesh.CountFacets, mesh.CountPoints, tolerance)
         mesh.write(filename)
     elif fmt in ("step", "stp"):
         shape.exportStep(filename)
@@ -709,6 +770,8 @@ def export(shape, filename, fmt, tolerance):
         shape.exportIges(filename)
     elif fmt in ("brep", "brp"):
         shape.exportBrep(filename)
+    log.debug("wrote %s (%s bytes) in %.2f s", filename,
+              f"{os.path.getsize(filename):,}", time.perf_counter() - start)
 
 
 def setup_view(job, doc):
@@ -744,11 +807,13 @@ def render_crop(job, Gui, view, filename):
     import numpy as np
     from PySide import QtGui
 
+    start = time.perf_counter()
     Gui.updateGui()
     getattr(view, "view" + ("Isometric" if job["view"] == "iso" else job["view"].capitalize()))()
     view.fitAll()
     width, height = (n * RENDER_OVERSAMPLE for n in job["image_size"])
     view.saveImage(filename, width, height, job["background"])
+    log.debug("rendered %dx%d pixels in %.2f s", width, height, time.perf_counter() - start)
     # The orthographic camera's height spans the shorter side of the image.
     mm_per_pixel = view.getCameraNode().height.getValue() / min(width, height)
 
@@ -763,6 +828,10 @@ def render_crop(job, Gui, view, filename):
     if rows.size:
         image = image.copy(int(cols[0]), int(rows[0]),
                            int(cols[-1] - cols[0] + 1), int(rows[-1] - rows[0] + 1))
+        log.debug("cropped to %dx%d pixels, %.4f mm per pixel",
+                  image.width(), image.height(), mm_per_pixel)
+    else:
+        log.warning("the rendered image of %s is empty", os.path.basename(filename))
     return image, mm_per_pixel, background
 
 
@@ -812,7 +881,9 @@ def place_at_common_scale(job, crops):
     area_w, area_h = drawing_area(job)
     pixels_per_mm = min(min(area_w / (image.width() * mm), area_h / (image.height() * mm))
                         for image, mm, _, _ in images)
+    log.debug("common scale: %.3f pixels per mm", pixels_per_mm)
     for image, mm, background, out_file in images:
+        log.debug("placing %s", out_file)
         place(job, image, background, out_file, factor=pixels_per_mm * mm)
 
 
@@ -844,6 +915,8 @@ def make_montage(job, tiles, filename):
     width, height = job["image_size"]
     tile_w = job["tile_width"]
     tile_h = round(tile_w * height / width)
+    log.debug("montage: %d columns x %d rows of %dx%d pixel tiles",
+              columns, rows, tile_w, tile_h)
     font = QtGui.QFont()
     font.setPixelSize(max(11, tile_w // 25))
     title_font = QtGui.QFont(font)
@@ -925,6 +998,8 @@ def worker_variants(job, doc, vars_obj, gui):
         Gui, view = setup_view(job, doc)
 
     combos = list(enumerate_combinations(job["parameters"]))
+    log.debug("%d variant(s); formats: %s; render: %s", len(combos),
+              ", ".join(job["formats"]) or "none", "yes" if job["render"] else "no")
     failures = 0
     tiles = []
     # With "same_scale", the crops wait here until the scale is known.
@@ -932,7 +1007,10 @@ def worker_variants(job, doc, vars_obj, gui):
     crops = []
     apply_derived(job, vars_obj)
     for i, combo in enumerate(combos):
+        start = time.perf_counter()
+        log.debug("variant %d/%d", i + 1, len(combos))
         for key, value in combo.items():
+            log.debug("set %s = %s", key, value)
             set_var(vars_obj, key, value)
         recompute(doc, body)
         derived = derived_values(job, vars_obj)
@@ -948,11 +1026,17 @@ def worker_variants(job, doc, vars_obj, gui):
                    if "Invalid" in o.State or "Error" in o.State]
         shape = body_shape(body)
         if shape is None or invalid:
-            out(label, "FAILED, recompute error in", ", ".join(invalid) or body.Label)
+            log.error("%s FAILED, recompute error in %s", label, ", ".join(invalid) or body.Label)
+            for o in doc.Objects:
+                if "Invalid" in o.State or "Error" in o.State:
+                    log.debug("%s (%s): state %s", o.Label, o.TypeId, ", ".join(o.State))
             failures += 1
             tiles.append((fields, None))
             continue
 
+        box = shape.BoundBox
+        log.debug("shape: %.2f x %.2f x %.2f mm, %d solid(s), area %.2f mm²",
+                  box.XLength, box.YLength, box.ZLength, len(shape.Solids), shape.Area)
         written = []
         for fmt in job["formats"]:
             filename = f"{base}.{fmt}"
@@ -968,17 +1052,19 @@ def worker_variants(job, doc, vars_obj, gui):
                 render(job, Gui, view, base + ".png")
             written.append(os.path.basename(base) + ".png")
             tiles.append((fields, base + ".png"))
-        out(label, f"volume {shape.Volume:.2f} mm³ ->", ", ".join(written))
+        log.info("%s volume %.2f mm³ -> %s", label, shape.Volume, ", ".join(written))
+        log.debug("variant took %.2f s", time.perf_counter() - start)
 
     if crops:
         place_at_common_scale(job, crops)
     if crop_dir:
         crop_dir.cleanup()
-    out(f"{len(combos) - failures} of {len(combos)} variant(s) written to {job['output_dir']}")
+    log.info("%d of %d variant(s) written to %s",
+             len(combos) - failures, len(combos), job["output_dir"])
     if gui and job["montage"]:
         filename = os.path.join(job["output_dir"], body_label + "_montage.png")
         make_montage(job, tiles, filename)
-        out("overview image:", filename)
+        log.info("overview image: %s", filename)
     return 1 if failures else 0
 
 
@@ -987,6 +1073,7 @@ def worker_render(job, doc, vars_obj):
     combo = {name: values[0] for name, values in job["parameters"].items()}
     apply_derived(job, vars_obj)
     for key, value in combo.items():
+        log.debug("set %s = %s", key, value)
         set_var(vars_obj, key, value)
     recompute(doc, body)
     derived = derived_values(job, vars_obj)
@@ -995,21 +1082,29 @@ def worker_render(job, doc, vars_obj):
     filename = os.path.join(job["output_dir"],
                             output_name(job, combo, 0, body.Label.lower(), derived) + ".png")
     render(job, Gui, view, filename)
-    out("rendered", filename)
+    log.info("rendered %s", filename)
     return 0
 
 
 def worker():
-    import traceback
     import FreeCAD
 
+    global _messages
+    _messages = os.fdopen(int(os.environ[FD_ENV]), "w")
     job = json.loads(os.environ[JOB_ENV])
+    setup_logging(_messages, job.get("verbosity", 0))
     gui = bool(FreeCAD.GuiUp)
+    log.debug("FreeCAD %s, Python %s, %s", ".".join(FreeCAD.Version()[:3]),
+              sys.version.split()[0], "GUI" if gui else "headless")
     status = 1
     try:
+        start = time.perf_counter()
         doc = FreeCAD.openDocument(job["document"])
+        log.debug("opened %s in %.2f s (%d objects)", job["document"],
+                  time.perf_counter() - start, len(doc.Objects))
         try:
             vars_obj = find_object(doc, job["varset"], "VarSet")
+            log.debug("parameters from %s (%s)", vars_obj.Label, vars_obj.TypeId)
             if job["command"] == "show":
                 worker_show(job, doc, vars_obj)
                 status = 0
@@ -1020,10 +1115,8 @@ def worker():
         finally:
             FreeCAD.closeDocument(doc.Name)
     except Exception as e:
-        out(f"error: {e}")
-        if os.environ.get("PARAMETRIC_VERBOSE"):
-            for line in traceback.format_exc().splitlines():
-                out(line)
+        log.error("%s", e)
+        log.debug("traceback:", exc_info=True)
     out(STATUS_PREFIX + str(status))
     _messages.close()
     if gui:

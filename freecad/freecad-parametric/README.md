@@ -118,4 +118,12 @@ so that the largest one fills its image, so their sizes can be compared.
   `--freecad`.
 * `xvfb-run` for rendering images. To use the real display instead, set
   `PARAMETRIC_USE_DISPLAY=1`.
-* `PARAMETRIC_VERBOSE=1` shows FreeCAD's own output and tracebacks.
+
+## Messages
+
+By default every variant gets one line. `-v` adds debug details (parameter
+values, recompute and export times, shape sizes, mesh facets, render and
+crop sizes, tracebacks on errors); `-vv` also shows FreeCAD's own output
+(as does `PARAMETRIC_VERBOSE=1`). `-q` shows only failed variants and
+errors, `-qq` only errors. The switches go after the command:
+`./parametric.py variants -v`.
