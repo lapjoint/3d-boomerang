@@ -4,6 +4,7 @@ Runs inside FreeCAD (GUI mode, e.g. under xvfb-run)."""
 
 import os
 import time
+import re 
 
 from .document import find_object
 from .logs import log
@@ -50,7 +51,13 @@ def render_crop(job, Gui, view, filename):
     view.saveImage(filename, width, height, job["background"])
     log.debug("rendered %dx%d pixels in %.2f s", width, height, time.perf_counter() - start)
     # The orthographic camera's height spans the shorter side of the image.
-    mm_per_pixel = view.getCameraNode().height.getValue() / min(width, height)
+    # mm_per_pixel = view.getCameraNode().height.getValue() / min(width, height)
+    camera = view.getCamera()
+    match = re.search(r"\bheight\s+([\d.eE+-]+)", camera)
+    if not match:
+        raise RuntimeError("Could not determine orthographic camera height")
+    
+    mm_per_pixel = float(match.group(1)) / min(width, height)
 
     # fitAll() fits the bounding sphere, leaving much empty space; crop to
     # the pixels that differ from the background (taken from a corner).
