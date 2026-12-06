@@ -87,6 +87,10 @@ Rendered images are cropped to the part, leaving only a small margin
 (`"margin"` or `--margin`, a fraction of the image size), and the
 navigation cube is hidden.
 
+The part is drawn as `"Flat Lines"` (shaded with edges) by default;
+`"display_mode"` or `--display-mode` selects `"Shaded"`, `"Wireframe"` or
+`"Points"` instead.
+
 `variants --montage` (or `"montage": true`) also writes
 `<body>_montage.png`: all renders in a grid, each labelled with the
 parameters that vary, and the fixed ones in the title. The values of the last

@@ -36,6 +36,7 @@ DEFAULT_SETTINGS = {
     "tolerance": 0.1,
     "render": False,
     "view": "top",
+    "display_mode": "Flat Lines",
     "image_size": [1200, 900],
     "background": "White",
     "margin": 0.03,
@@ -51,6 +52,7 @@ PATH_KEYS = ("document", "output_dir")
 MESH_FORMATS = ("stl", "obj", "ply", "off", "amf", "3mf")
 CAD_FORMATS = ("step", "stp", "iges", "igs", "brep", "brp")
 VIEWS = ("top", "bottom", "front", "rear", "left", "right", "iso")
+DISPLAY_MODES = ("Flat Lines", "Shaded", "Wireframe", "Points")
 
 CONFIG_HELP = """\
 Configuration file (default: conf.json in the current directory)
@@ -72,6 +74,7 @@ containing the configuration file.
     "tolerance":     0.1,                  mesh tessellation tolerance in mm
     "render":        false,                also render a PNG image of every variant
     "view":          "top",                top bottom front rear left right iso
+    "display_mode":  "Flat Lines",         Flat Lines, Shaded, Wireframe or Points
     "image_size":    [1200, 900],          width and height of rendered images
     "background":    "White",              background colour of rendered images
     "margin":        0.03,                 border around the part, as a fraction of the image size
@@ -287,7 +290,7 @@ def build_settings(args):
         if getattr(args, key, None) is not None:
             settings[key] = getattr(args, key)
     for key in ("output_dir", "name_template", "formats", "tolerance",
-                "view", "background", "image_size", "margin", "tile_width"):
+                "view", "display_mode", "background", "image_size", "margin", "tile_width"):
         if getattr(args, key, None) is not None:
             settings[key] = getattr(args, key)
     if getattr(args, "render", False):
@@ -322,6 +325,9 @@ def build_settings(args):
         sys.exit(f"error: margin must be between 0 and 0.5, not {settings['margin']}")
     if settings["view"] not in VIEWS:
         sys.exit(f"error: unknown view {settings['view']!r}; choose from {', '.join(VIEWS)}")
+    if settings["display_mode"] not in DISPLAY_MODES:
+        sys.exit(f"error: unknown display mode {settings['display_mode']!r}; "
+                 f"choose from {', '.join(DISPLAY_MODES)}")
     return settings
 
 
@@ -415,6 +421,9 @@ def make_parser():
     image = argparse.ArgumentParser(add_help=False)
     g = image.add_argument_group("rendering")
     g.add_argument("--view", choices=VIEWS, help="camera direction")
+    g.add_argument("--display-mode", choices=DISPLAY_MODES, metavar="MODE",
+                   help="how the part is drawn: " + ", ".join(f"'{m}'" for m in DISPLAY_MODES)
+                        + " (default 'Flat Lines')")
     g.add_argument("--image-size", type=int, nargs=2, metavar=("W", "H"),
                    help="image size in pixels")
     g.add_argument("--background", help="background colour, e.g. White, Transparent")
@@ -675,6 +684,7 @@ def setup_view(job, doc):
             vo.Visibility = False
     body = find_object(doc, job["body"], "object")
     body.ViewObject.Visibility = True
+    body.ViewObject.DisplayMode = job["display_mode"]
     view = gui_doc.activeView()
     # Only for this view; the user's preference stays as it is.
     view.getViewer().setEnabledNaviCube(False)
