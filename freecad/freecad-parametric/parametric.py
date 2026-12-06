@@ -32,6 +32,7 @@ DEFAULT_SETTINGS = {
     "varset": "Vars",
     "output_dir": "output",
     "name_template": "{body}_{params}",
+    "purge": False,
     "formats": ["stl"],
     "tolerance": 0.1,
     "render": False,
@@ -70,6 +71,7 @@ containing the configuration file.
     "varset":        "Vars",               name or label of the VarSet (or Spreadsheet)
     "output_dir":    "output",             where exported files and images go
     "name_template": "{body}_{params}",    output file name without extension
+    "purge":         false,                empty the output directory before "variants" runs
     "formats":       ["stl"],              any of: stl obj ply off amf 3mf step iges brep
     "tolerance":     0.1,                  mesh tessellation tolerance in mm
     "render":        false,                also render a PNG image of every variant
@@ -299,6 +301,8 @@ def build_settings(args):
         settings["montage"] = True
     if getattr(args, "same_scale", False):
         settings["same_scale"] = True
+    if getattr(args, "purge", False):
+        settings["purge"] = True
     if settings["montage"]:
         settings["render"] = True
     if settings["tile_width"] < 50:
@@ -383,6 +387,32 @@ def run_in_freecad(settings, command, gui=False):
     return status
 
 
+def purge_output_dir(settings, config_path):
+    """Delete everything inside the output directory (but not the directory).
+
+    Refuses if the directory holds the document or the configuration file,
+    or contains the current directory, so a mistyped output_dir can't wipe
+    the project.
+    """
+    out_dir = os.path.realpath(settings["output_dir"])
+    if not os.path.isdir(out_dir):
+        return
+    protected = [os.path.realpath(settings["document"]),
+                 os.path.realpath(config_path), os.path.realpath(os.getcwd())]
+    for path in protected:
+        if path == out_dir or path.startswith(out_dir + os.sep):
+            sys.exit(f"error: refusing to purge {out_dir!r}: it contains {path!r}")
+    entries = os.listdir(out_dir)
+    for entry in entries:
+        path = os.path.join(out_dir, entry)
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path)
+        else:
+            os.remove(path)
+    print(f"purged {len(entries)} entr{'y' if len(entries) == 1 else 'ies'} "
+          f"from {out_dir}", flush=True)
+
+
 FD_ENV = "PARAMETRIC_FD"
 STATUS_PREFIX = "@@parametric-status@@ "
 
@@ -457,6 +487,8 @@ def make_parser():
                         "so that their sizes can be compared")
     p.add_argument("--tile-width", type=int, metavar="PIXELS",
                    help="width of each render in the overview image (default 400)")
+    p.add_argument("--purge", action="store_true",
+                   help="delete everything in the output directory before starting")
     p.add_argument("--dry-run", action="store_true",
                    help="list the variants without starting FreeCAD")
 
@@ -509,7 +541,11 @@ def main(argv=None):
         for name, expr in settings["derived"].items():
             print(f"{name} = {expr}")
         print(f"{len(combos)} variant(s)")
+        if settings["purge"]:
+            print(f"would purge {settings['output_dir']}")
         return 0
+    if settings["purge"]:
+        purge_output_dir(settings, args.config)
     return run_in_freecad(settings, "variants", gui=settings["render"])
 
 

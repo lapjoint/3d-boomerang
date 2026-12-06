@@ -102,6 +102,11 @@ The montage for the configuration above
 
 ![Montage of the 18 boomerang variants](docs/montage-example.png)
 
+`variants --purge` (or `"purge": true`) deletes everything in the output
+directory before the run, so files from earlier runs with other parameters
+don't linger. It refuses to run if the output directory contains the
+document, the configuration file or the current directory.
+
 By default every render is zoomed to fill its image. With `--same-scale`
 (`"same_scale": true`) all variants of a run are drawn at one scale, chosen
 so that the largest one fills its image, so their sizes can be compared.
