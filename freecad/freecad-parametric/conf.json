@@ -4,7 +4,7 @@
     "varset": "Vars",
     "output_dir": "output",
     "formats": ["stl"],
-    "display_mode": "Shaded",
+    "display_mode": "Flat Lines",
     "purge": true,
     "parameters": {
         "elbow_angle": { "min": 60, "max": 80, "step": 10 },
